@@ -1,0 +1,282 @@
+trigger: none
+
+
+pool:
+  name: 'Default'
+
+variables:
+  DOCKER_USERNAME: 'kenzyehab'
+  IMAGE_NAME: 'solar-system-app'
+  IMAGE_TAG: '$(Build.BuildId)'
+  MONGO_IMAGE: 'mongo:7.0'
+
+stages:
+  # ====================
+  # CI Stage
+  # ====================
+  - stage: CI
+    displayName: 'Continuous Integration'
+    jobs:
+      - job: Build_Test_Scan_Push
+        displayName: 'Build, Scan and Push Docker Images'
+        services:
+          mongodb:
+            image: mongo:7.0
+            ports:
+              - 27017:27017
+        steps:
+          # Step 1: Install Node.js dependencies and run tests
+          - task: NodeTool@0
+            displayName: 'Install Node.js'
+            inputs:
+              versionSpec: '18.x'
+
+          - script: |
+              npm install
+            displayName: 'Install npm dependencies'
+
+          # Step 2: Start MongoDB and seed test data
+          - script: |
+              # Wait for MongoDB to be ready
+              echo "Waiting for MongoDB to be ready..."
+              for i in {1..30}; do
+                if mongosh --host localhost --port 27017 --eval "db.adminCommand('ping')" > /dev/null 2>&1; then
+                  echo "MongoDB is ready!"
+                  break
+                fi
+                echo "Waiting for MongoDB... ($i/30)"
+                sleep 2
+              done
+              
+              # Seed planet data for tests
+              mongosh --host localhost --port 27017 <<EOF
+              use solar-system
+              db.planets.insertMany([
+                {id: 1, name: "Mercury", description: "The smallest planet", image: "mercury.png", velocity: "47.87 km/s", distance: "57.9 million km"},
+                {id: 2, name: "Venus", description: "The hottest planet", image: "venus.png", velocity: "35.02 km/s", distance: "108.2 million km"},
+                {id: 3, name: "Earth", description: "Our home planet", image: "earth.png", velocity: "29.78 km/s", distance: "149.6 million km"},
+                {id: 4, name: "Mars", description: "The red planet", image: "mars.png", velocity: "24.07 km/s", distance: "227.9 million km"},
+                {id: 5, name: "Jupiter", description: "The largest planet", image: "jupiter.png", velocity: "13.07 km/s", distance: "778.5 million km"},
+                {id: 6, name: "Saturn", description: "The ringed planet", image: "saturn.png", velocity: "9.69 km/s", distance: "1.43 billion km"},
+                {id: 7, name: "Uranus", description: "The sideways planet", image: "uranus.png", velocity: "6.81 km/s", distance: "2.87 billion km"},
+                {id: 8, name: "Neptune", description: "The windiest planet", image: "neptune.png", velocity: "5.43 km/s", distance: "4.50 billion km"}
+              ])
+              EOF
+            displayName: 'Setup MongoDB and seed test data'
+
+          # Step 3: Run unit tests
+          - script: |
+              export MONGO_URI="mongodb://localhost:27017/solar-system"
+              export MONGO_USERNAME=""
+              export MONGO_PASSWORD=""
+              npm test
+            displayName: 'Run unit tests'
+            continueOnError: false
+
+          # Step 4: Pull MongoDB image from Docker Hub
+          - script: |
+              docker pull $(MONGO_IMAGE)
+              echo "MongoDB image $(MONGO_IMAGE) pulled successfully"
+            displayName: 'Pull MongoDB image from Docker Hub'
+
+          # Step 5: Build application Docker image
+          - script: |
+              docker build -t $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG) \
+                           -t $(DOCKER_USERNAME)/$(IMAGE_NAME):latest .
+            displayName: 'Build Docker image'
+
+          # Step 6: Install Trivy
+          - script: |
+              wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | sudo apt-key add -
+              echo "deb https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" | sudo tee -a /etc/apt/sources.list.d/trivy.list
+              sudo apt-get update
+              sudo apt-get install -y trivy
+            displayName: 'Install Trivy scanner'
+
+          # Step 7: Scan application image with Trivy
+          - script: |
+              mkdir -p $(Build.ArtifactStagingDirectory)/trivy-reports
+              
+              echo "Scanning application image: $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)"
+              
+              # Scan and generate JSON report
+              trivy image \
+                --severity CRITICAL,HIGH \
+                --format json \
+                --output $(Build.ArtifactStagingDirectory)/trivy-reports/app-scan-report.json \
+                $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+              
+              # Scan and generate table output for console
+              trivy image \
+                --severity CRITICAL,HIGH \
+                --format table \
+                --output $(Build.ArtifactStagingDirectory)/trivy-reports/app-scan-report.txt \
+                $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+              
+              # Display scan results in pipeline logs
+              cat $(Build.ArtifactStagingDirectory)/trivy-reports/app-scan-report.txt
+              
+              # Generate HTML report using custom script
+              python3 scripts/trivy-to-html.py \
+                $(Build.ArtifactStagingDirectory)/trivy-reports/app-scan-report.json \
+                $(Build.ArtifactStagingDirectory)/trivy-reports/app-scan-report.html \
+                "Solar System Application"
+              
+              # Check for vulnerabilities and fail if CRITICAL or HIGH found
+              trivy image \
+                --severity CRITICAL,HIGH \
+                --exit-code 1 \
+                $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+            displayName: 'Scan application image with Trivy'
+            continueOnError: false
+
+          # Step 8: Scan MongoDB image with Trivy
+          - script: |
+              echo "Scanning MongoDB image: $(MONGO_IMAGE)"
+              
+              # Scan and generate JSON report
+              trivy image \
+                --severity CRITICAL,HIGH \
+                --format json \
+                --output $(Build.ArtifactStagingDirectory)/trivy-reports/mongo-scan-report.json \
+                $(MONGO_IMAGE)
+              
+              # Scan and generate table output
+              trivy image \
+                --severity CRITICAL,HIGH \
+                --format table \
+                --output $(Build.ArtifactStagingDirectory)/trivy-reports/mongo-scan-report.txt \
+                $(MONGO_IMAGE)
+              
+              # Display scan results
+              cat $(Build.ArtifactStagingDirectory)/trivy-reports/mongo-scan-report.txt
+              
+              # Generate HTML report
+              python3 scripts/trivy-to-html.py \
+                $(Build.ArtifactStagingDirectory)/trivy-reports/mongo-scan-report.json \
+                $(Build.ArtifactStagingDirectory)/trivy-reports/mongo-scan-report.html \
+                "MongoDB Image"
+            displayName: 'Scan MongoDB image with Trivy'
+            continueOnError: true
+
+          # Step 9: Publish Trivy scan reports as artifacts
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish Trivy scan reports'
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)/trivy-reports'
+              ArtifactName: 'trivy-security-reports'
+              publishLocation: 'Container'
+
+          # Step 10: Docker login
+          - task: Docker@2
+            displayName: 'Docker Hub login'
+            inputs:
+              command: login
+              containerRegistry: 'dockerhub'
+
+          # Step 11: Push Docker images to Docker Hub
+          - script: |
+              docker push $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+              docker push $(DOCKER_USERNAME)/$(IMAGE_NAME):latest
+              echo "Images pushed successfully to Docker Hub"
+            displayName: 'Push Docker images to Docker Hub'
+
+          # Step 12: Docker logout
+          - task: Docker@2
+            displayName: 'Docker logout'
+            inputs:
+              command: logout
+              containerRegistry: 'dockerhub'
+
+  # ====================
+  # CD Stage
+  # ====================
+  - stage: CD
+    displayName: 'Continuous Deployment'
+    dependsOn: CI
+    condition: succeeded('CI')
+    jobs:
+      - job: Validate_Deployment
+        displayName: 'Validate Deployment Prerequisites'
+        steps:
+          # Step 1: Validate Docker files exist
+          - script: |
+              echo "Validating required Docker files..."
+              
+              REQUIRED_FILES=(
+                "Dockerfile"
+                "package.json"
+                "app.js"
+              )
+              
+              MISSING_FILES=0
+              
+              for file in "${REQUIRED_FILES[@]}"; do
+                if [ -f "$file" ]; then
+                  echo "✓ Found: $file"
+                else
+                  echo "✗ Missing: $file"
+                  MISSING_FILES=$((MISSING_FILES + 1))
+                fi
+              done
+              
+              if [ $MISSING_FILES -gt 0 ]; then
+                echo "ERROR: $MISSING_FILES required file(s) missing!"
+                exit 1
+              fi
+              
+              echo "All required Docker files exist!"
+            displayName: 'Check required Docker files exist'
+
+          # Step 2: Validate Kubernetes manifests exist
+          - script: |
+              echo "Validating Kubernetes manifests..."
+              
+              ENVIRONMENTS=("development" "staging")
+              REQUIRED_MANIFESTS=("deployment.yaml" "service.yaml" "ingress.yaml")
+              
+              MISSING_MANIFESTS=0
+              
+              for env in "${ENVIRONMENTS[@]}"; do
+                echo "Checking $env environment..."
+                for manifest in "${REQUIRED_MANIFESTS[@]}"; do
+                  MANIFEST_PATH="kubernetes/$env/$manifest"
+                  if [ -f "$MANIFEST_PATH" ]; then
+                    echo "✓ Found: $MANIFEST_PATH"
+                  else
+                    echo "✗ Missing: $MANIFEST_PATH"
+                    MISSING_MANIFESTS=$((MISSING_MANIFESTS + 1))
+                  fi
+                done
+              done
+              
+              if [ $MISSING_MANIFESTS -gt 0 ]; then
+                echo "ERROR: $MISSING_MANIFESTS required manifest(s) missing!"
+                exit 1
+              fi
+              
+              echo "All required Kubernetes manifests exist!"
+            displayName: 'Check Kubernetes manifests exist'
+
+          # Step 3: Verify Docker images are available
+          - script: |
+              echo "Verifying pushed Docker images are accessible..."
+              
+              # Check if image exists in Docker Hub (requires authentication)
+              docker pull $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+              
+              if [ $? -eq 0 ]; then
+                echo "✓ Image $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG) is accessible"
+              else
+                echo "✗ Failed to pull image from Docker Hub"
+                exit 1
+              fi
+            displayName: 'Verify Docker image availability'
+
+          - script: |
+              echo "=========================================="
+              echo "CD Stage: All validations passed!"
+              echo "Docker image: $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)"
+              echo "Ready for deployment to Kubernetes"
+              echo "=========================================="
+            displayName: 'CD validation summary'

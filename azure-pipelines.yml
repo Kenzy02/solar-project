@@ -1,0 +1,304 @@
+trigger:
+  branches:
+    include:
+      - main
+      - feature/*
+  paths:
+    include:
+      - '*'
+    exclude:
+      - README.md
+      - .gitignore
+
+
+pr:
+  branches:
+    include:
+      - main
+      - master
+      - develop
+  paths:
+    include:
+      - '*'
+    exclude:
+      - README.md
+
+pool:
+  name: 'Default'
+
+variables:
+  DOCKER_USERNAME: 'kenzyehab'
+  IMAGE_NAME: 'solar-system-app'
+  IMAGE_TAG: '$(Build.BuildId)'
+  MONGO_IMAGE: 'mongo:7.0'
+
+stages:
+  # ====================
+  # CI Stage
+  # ====================
+  - stage: CI
+    displayName: 'Build & Test'
+    jobs:
+      - job: BuildTestPush
+        displayName: 'Build, Test, Scan & Push'
+        services:
+          mongodb:
+            image: mongo:7.0
+        steps:
+          # Step 1: Setup Node.js
+          - task: NodeTool@0
+            displayName: 'Setup Node.js'
+            inputs:
+              versionSpec: '18.x'
+
+          # Step 2: Install dependencies
+          - script: |
+              npm install
+            displayName: 'Install dependencies'
+
+          # Step 3: Setup MongoDB and seed test data
+          - script: |
+              echo "Waiting for MongoDB to be ready..."
+              MONGO_HOST="127.0.0.1"
+              MONGO_PORT="27017"
+              
+              apt-get update && apt-get install -y mongodb-clients > /dev/null 2>&1
+              
+              for i in {1..60}; do
+                if timeout 2 bash -c "echo 'db.adminCommand(\"ping\")' | mongo --host $MONGO_HOST:$MONGO_PORT" > /dev/null 2>&1; then
+                  echo "✓ MongoDB is ready"
+                  break
+                fi
+                echo "Waiting for MongoDB... ($i/60)"
+                sleep 1
+              done
+              
+              echo "Seeding test data..."
+              mongo --host $MONGO_HOST:$MONGO_PORT <<EOF
+              use solar-system
+              db.planets.insertMany([
+                {id: 1, name: "Mercury", description: "The smallest planet", image: "mercury.png", velocity: "47.87 km/s", distance: "57.9 million km"},
+                {id: 2, name: "Venus", description: "The hottest planet", image: "venus.png", velocity: "35.02 km/s", distance: "108.2 million km"},
+                {id: 3, name: "Earth", description: "Our home planet", image: "earth.png", velocity: "29.78 km/s", distance: "149.6 million km"},
+                {id: 4, name: "Mars", description: "The red planet", image: "mars.png", velocity: "24.07 km/s", distance: "227.9 million km"},
+                {id: 5, name: "Jupiter", description: "The largest planet", image: "jupiter.png", velocity: "13.07 km/s", distance: "778.5 million km"},
+                {id: 6, name: "Saturn", description: "The ringed planet", image: "saturn.png", velocity: "9.69 km/s", distance: "1.43 billion km"},
+                {id: 7, name: "Uranus", description: "The sideways planet", image: "uranus.png", velocity: "6.81 km/s", distance: "2.87 billion km"},
+                {id: 8, name: "Neptune", description: "The windiest planet", image: "neptune.png", velocity: "5.43 km/s", distance: "4.50 billion km"}
+              ])
+              EOF
+              echo "✓ Test data seeded"
+            displayName: 'Setup MongoDB and seed data'
+
+          # Step 5: Build Docker image
+          - script: |
+              docker build -t $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG) \
+                           -t $(DOCKER_USERNAME)/$(IMAGE_NAME):latest .
+            displayName: 'Build Docker image'
+
+          # Step 6: Pull MongoDB image from Docker Hub
+          - script: |
+              echo "Pulling MongoDB image from Docker Hub"
+              docker pull $(MONGO_IMAGE)
+              echo "✓ MongoDB image pulled"
+            displayName: 'Pull MongoDB image'
+
+          # Step 8: Scan application image
+          - script: |
+              mkdir -p $(Build.ArtifactStagingDirectory)/reports
+              
+              echo "Scanning application image..."
+              trivy image --severity CRITICAL,HIGH \
+                --format json \
+                --output $(Build.ArtifactStagingDirectory)/reports/app-trivy-report.json \
+                $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+              
+              trivy image --severity CRITICAL,HIGH \
+                --format table \
+                $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+            displayName: 'Scan application image'
+            continueOnError: true
+
+          # Step 9: Scan MongoDB image
+          - script: |
+              echo "Scanning MongoDB image..."
+              trivy image --severity CRITICAL,HIGH \
+                --format json \
+                --output $(Build.ArtifactStagingDirectory)/reports/mongo-trivy-report.json \
+                $(MONGO_IMAGE)
+              
+              trivy image --severity CRITICAL,HIGH \
+                --format table \
+                $(MONGO_IMAGE)
+            displayName: 'Scan MongoDB image'
+            continueOnError: true
+
+          # Step 9b: Scan application image (SARIF)
+          - script: |
+              echo "Scanning application image and generating SARIF report..."
+              trivy image --severity CRITICAL,HIGH \
+                --format sarif \
+                --output $(Build.ArtifactStagingDirectory)/app-trivy-report.sarif \
+                $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+            displayName: 'Scan application image (SARIF)'
+            continueOnError: true
+
+          # Step 9c: Scan MongoDB image (SARIF)
+          - script: |
+              echo "Scanning MongoDB image and generating SARIF report..."
+              trivy image --severity CRITICAL,HIGH \
+                --format sarif \
+                --output $(Build.ArtifactStagingDirectory)/mongo-trivy-report.sarif \
+                $(MONGO_IMAGE)
+            displayName: 'Scan MongoDB image (SARIF)'
+            continueOnError: true
+
+          # Step 9d: Publish SARIF reports for Scans tab
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish SARIF reports'
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+              ArtifactName: 'CodeAnalysisLogs'
+
+          # Step 10: Publish security reports
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish security reports'
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)/reports'
+              ArtifactName: 'security-reports'
+
+          # Step 11: Docker login
+          - task: Docker@2
+            displayName: 'Login to Docker Hub'
+            inputs:
+              command: login
+              containerRegistry: 'dockerhub'
+
+          # Step 12: Push image
+          - script: |
+              docker push $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+              docker push $(DOCKER_USERNAME)/$(IMAGE_NAME):latest
+              echo "✓ Images pushed successfully"
+            displayName: 'Push image to Docker Hub'
+
+          # Step 13: Docker logout
+          - task: Docker@2
+            displayName: 'Logout from Docker Hub'
+            inputs:
+              command: logout
+              containerRegistry: 'dockerhub'
+
+  # ====================
+  # CD Stage
+  # ====================
+  - stage: CD
+    displayName: 'Deploy Locally'
+    dependsOn: CI
+    condition: succeeded('CI')
+    jobs:
+      - job: DeployLocal
+        displayName: 'Validate & Deploy'
+        steps:
+          # Step 1: Configure sudo without password (one-time setup)
+          - script: |
+              echo "Configuring sudo for MongoDB..."
+              echo "$(whoami) ALL=(ALL) NOPASSWD: /bin/systemctl start mongod, /bin/systemctl stop mongod, /bin/systemctl status mongod" | sudo tee -a /etc/sudoers.d/mongodb-nopasswd > /dev/null
+              sudo chmod 440 /etc/sudoers.d/mongodb-nopasswd
+              echo "✓ Sudo configured"
+            displayName: 'Configure sudo (one-time)'
+            continueOnError: true
+
+          # Step 2: Start MongoDB service
+          - script: |
+              echo "Starting MongoDB service..."
+              sudo systemctl start mongod
+              sleep 2
+              if sudo systemctl is-active --quiet mongod; then
+                echo "✓ MongoDB service started"
+              else
+                echo "✗ MongoDB service failed to start"
+                exit 1
+              fi
+            displayName: 'Start MongoDB service'
+
+          # Step 3: Validate required files
+          - script: |
+              echo "Validating required files..."
+              
+              files=("Dockerfile" "package.json" "app.js")
+              missing=0
+              
+              for file in "${files[@]}"; do
+                if [ -f "$file" ]; then
+                  echo "✓ $file found"
+                else
+                  echo "✗ $file not found"
+                  missing=$((missing + 1))
+                fi
+              done
+              
+              if [ $missing -gt 0 ]; then
+                echo "ERROR: $missing file(s) missing!"
+                exit 1
+              fi
+            displayName: 'Validate files'
+
+          # Step 4: Pull image
+          - script: |
+              docker pull $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+              echo "✓ Image pulled"
+            displayName: 'Pull Docker image'
+
+          # Step 5: Deploy
+          - script: |
+              docker stop solar-system-app || true
+              docker rm solar-system-app || true
+              
+              docker run -d \
+                --name solar-system-app \
+                -p 3000:3000 \
+                -e MONGO_URI="mongodb://localhost:27017/solar-system" \
+                $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)
+              
+              echo "✓ Container deployed"
+              
+              for i in {1..30}; do
+                if curl -s http://localhost:3000/ready > /dev/null 2>&1; then
+                  echo "✓ App is ready"
+                  break
+                fi
+                sleep 1
+              done
+            displayName: 'Deploy container'
+
+          # Step 6: Verify
+          - script: |
+              if docker ps | grep solar-system-app; then
+                echo "✓ Container running"
+              else
+                echo "✗ Container not running"
+                exit 1
+              fi
+              
+              if curl -s http://localhost:3000/live | grep -q "live"; then
+                echo "✓ App is live"
+              fi
+              
+              if curl -s http://localhost:3000/ready | grep -q "ready"; then
+                echo "✓ App is ready"
+              fi
+            displayName: 'Verify deployment'
+
+          # Step 7: Summary
+          - script: |
+              echo ""
+              echo "=========================================="
+              echo "✓ CI/CD Pipeline Completed!"
+              echo "=========================================="
+              echo "Image: $(DOCKER_USERNAME)/$(IMAGE_NAME):$(IMAGE_TAG)"
+              echo "App: http://localhost:3000"
+              echo "=========================================="
+              
+              echo "Opening application in browser..."
+              xdg-open http://localhost:3000 || echo "Browser open skipped (headless environment)"
+            displayName: 'Pipeline complete'

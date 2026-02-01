@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="Mocha Tests" time="0.100" tests="11" failures="0">
+  <testsuite name="Root Suite" timestamp="2026-01-31T17:58:52" tests="0" time="0.000" failures="0">
+  </testsuite>
+  <testsuite name="Planets API Suite" timestamp="2026-01-31T17:58:52" tests="0" file="/home/kenzy/solar-system-CI-CD-/app-test.js" time="0.000" failures="0">
+  </testsuite>
+  <testsuite name="Fetching Planet Details" timestamp="2026-01-31T17:58:52" tests="8" file="/home/kenzy/solar-system-CI-CD-/app-test.js" time="0.082" failures="0">
+    <testcase name="Planets API Suite Fetching Planet Details it should fetch a planet named Mercury" time="0.043" classname="it should fetch a planet named Mercury">
+    </testcase>
+    <testcase name="Planets API Suite Fetching Planet Details it should fetch a planet named Venus" time="0.005" classname="it should fetch a planet named Venus">
+    </testcase>
+    <testcase name="Planets API Suite Fetching Planet Details it should fetch a planet named Earth" time="0.005" classname="it should fetch a planet named Earth">
+    </testcase>
+    <testcase name="Planets API Suite Fetching Planet Details it should fetch a planet named Mars" time="0.005" classname="it should fetch a planet named Mars">
+    </testcase>
+    <testcase name="Planets API Suite Fetching Planet Details it should fetch a planet named Jupiter" time="0.005" classname="it should fetch a planet named Jupiter">
+    </testcase>
+    <testcase name="Planets API Suite Fetching Planet Details it should fetch a planet named Satrun" time="0.005" classname="it should fetch a planet named Satrun">
+    </testcase>
+    <testcase name="Planets API Suite Fetching Planet Details it should fetch a planet named Uranus" time="0.005" classname="it should fetch a planet named Uranus">
+    </testcase>
+    <testcase name="Planets API Suite Fetching Planet Details it should fetch a planet named Neptune" time="0.004" classname="it should fetch a planet named Neptune">
+    </testcase>
+  </testsuite>
+  <testsuite name="Testing Other Endpoints" timestamp="2026-01-31T17:58:52" tests="0" file="/home/kenzy/solar-system-CI-CD-/app-test.js" time="0.000" failures="0">
+  </testsuite>
+  <testsuite name="it should fetch OS Details" timestamp="2026-01-31T17:58:52" tests="1" file="/home/kenzy/solar-system-CI-CD-/app-test.js" time="0.005" failures="0">
+    <testcase name="Testing Other Endpoints it should fetch OS Details it should fetch OS details" time="0.004" classname="it should fetch OS details">
+    </testcase>
+  </testsuite>
+  <testsuite name="it should fetch Live Status" timestamp="2026-01-31T17:58:52" tests="1" file="/home/kenzy/solar-system-CI-CD-/app-test.js" time="0.003" failures="0">
+    <testcase name="Testing Other Endpoints it should fetch Live Status it checks Liveness endpoint" time="0.003" classname="it checks Liveness endpoint">
+    </testcase>
+  </testsuite>
+  <testsuite name="it should fetch Ready Status" timestamp="2026-01-31T17:58:52" tests="1" file="/home/kenzy/solar-system-CI-CD-/app-test.js" time="0.004" failures="0">
+    <testcase name="Testing Other Endpoints it should fetch Ready Status it checks Readiness endpoint" time="0.003" classname="it checks Readiness endpoint">
+    </testcase>
+  </testsuite>
+</testsuites>
